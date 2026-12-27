@@ -73,7 +73,11 @@ export async function startServer(application: Application = app): Promise<Serve
 if (require.main === module) {
   startServer()
     .then(({ cleanup }) => {
-      installShutdownHandlers(() => shutdown(cleanup));
+      // Bounded helper runs the shared cleanup under a watchdog and exits
+      // non-zero if it hangs; installShutdownHandlers owns SIGINT/SIGTERM.
+      installShutdownHandlers(async () => {
+        await shutdown(cleanup);
+      });
     })
     .catch((error) => {
       logger.error('Failed to start hackathon server', {

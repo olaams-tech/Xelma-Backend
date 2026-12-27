@@ -170,7 +170,11 @@ const app = createApp();
 if (require.main === module) {
   startServer(app)
     .then(({ cleanup }) => {
-      installShutdownHandlers(() => shutdown(cleanup));
+      // Bounded helper runs the shared cleanup under a watchdog and exits
+      // non-zero if it hangs; installShutdownHandlers owns SIGINT/SIGTERM.
+      installShutdownHandlers(async () => {
+        await shutdown(cleanup);
+      });
     })
     .catch((error) => {
       logger.error('Failed to start server', {

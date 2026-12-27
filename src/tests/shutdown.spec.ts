@@ -79,6 +79,7 @@ import memoryHousekeepingService from '../services/memory-housekeeping.service';
 import logger from '../utils/logger';
 import { installShutdownHandlers } from '../utils/graceful-shutdown';
 
+// Merged coverage: base graceful-shutdown hooks plus the PR's bounded shutdown helper.
 const closeWebSocketMock = closeWebSocket as jest.Mock;
 const disconnectMock = prisma.$disconnect as jest.Mock;
 
