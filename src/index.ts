@@ -1,7 +1,7 @@
 import './utils/check-node-version';
 import dotenv from 'dotenv';
 import path from 'path';
-import { createServer, Server as HttpServer } from 'http';
+import { createServer } from 'http';
 import { Express } from 'express';
 
 import { assertPreflightOrExit } from './config/preflight';
@@ -19,9 +19,13 @@ import websocketService from './services/websocket.service';
 import schedulerService from './services/scheduler.service';
 import roundSchedulerService from './services/round-scheduler.service';
 import oracleService from './services/oracle.service';
-import { initializeSocket, closeWebSocket } from './socket';
-import { prisma } from './lib/prisma';
-import { shutdown, ShutdownStepReporter } from './utils/shutdown';
+import { initializeSocket } from './socket';
+import {
+  createShutdown,
+  installShutdownHandlers,
+  ServerHandle,
+} from './utils/graceful-shutdown';
+import { shutdown } from './utils/shutdown';
 
 export {
   SHUTDOWN_TIMEOUT_MS,
@@ -121,11 +125,6 @@ export function createApp(): Express {
   return createAppFromFactory({ mode: 'full' }) as Express;
 }
 
-interface ServerHandle {
-  httpServer: HttpServer;
-  cleanup: (reportStep?: ShutdownStepReporter) => Promise<void>;
-}
-
 export function isApiOnlyMode(): boolean {
   return process.env.API_ONLY?.toLowerCase() === 'true';
 }
@@ -152,23 +151,15 @@ export async function startServer(app: Express): Promise<ServerHandle> {
     }, 5000);
   }
 
-  const cleanup = async (reportStep?: ShutdownStepReporter): Promise<void> => {
-    reportStep?.('stop-intervals-and-websocket');
-    if (priceInterval) clearInterval(priceInterval);
-    closeWebSocket();
-    reportStep?.('stop-polling-and-schedulers');
-    if (!apiOnly) {
-      priceOracle.stopPolling();
-      roundSchedulerService.stop();
-      oracleService.stop();
-    }
-    schedulerService.stop();
-    reportStep?.('httpServer.close');
-    httpServer.closeAllConnections();
-    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
-    reportStep?.('prisma.$disconnect');
-    await prisma.$disconnect();
-  };
+  const cleanup = createShutdown(httpServer, {
+    beforeCleanup: () => {
+      if (priceInterval) {
+        clearInterval(priceInterval);
+        priceInterval = null;
+      }
+    },
+    stopBackgroundServices: !apiOnly,
+  });
 
   httpServer.listen(port, () => logger.info(`Server is running on http://localhost:${port}`));
   return { httpServer, cleanup };
@@ -179,11 +170,7 @@ const app = createApp();
 if (require.main === module) {
   startServer(app)
     .then(({ cleanup }) => {
-      const handleSignal = (): void => {
-        void shutdown(cleanup);
-      };
-      process.once('SIGINT', handleSignal);
-      process.once('SIGTERM', handleSignal);
+      installShutdownHandlers(() => shutdown(cleanup));
     })
     .catch((error) => {
       logger.error('Failed to start server', {
